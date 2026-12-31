@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, useRef, type FormEvent } from "react";
 
 type Locale = "fr" | "en";
 type Localized = Record<Locale, string>;
@@ -384,6 +384,7 @@ export default function App() {
   const [form, setForm] = useState<FormState>(initialForm);
   const [submitStatus, setSubmitStatus] = useState<SubmitStatus>("idle");
   const [modalOpen, setModalOpen] = useState(false);
+  const [validationError, setValidationError] = useState("");
 
   const handleCloseModal = () => {
     setModalOpen(false);
@@ -392,11 +393,21 @@ export default function App() {
 
   const updateField = (field: keyof FormState, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
-    setSubmitStatus("idle");
+    setValidationError("");
+    setSubmitStatus(current => current === "sending" ? current : "idle");
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitStatus === "sending") return;
+    const invalid = Array.from(event.currentTarget.elements).find((field): field is HTMLInputElement => field instanceof HTMLInputElement && !field.validity.valid);
+    if (invalid) {
+      setValidationError(language === "fr" ? (invalid.validity.valueMissing ? "Renseignez le champ indiqué." : invalid.validity.typeMismatch ? "Saisissez une adresse e-mail valide." : "Vérifiez la valeur indiquée (1 à 4 voyageurs).") : (invalid.validity.valueMissing ? "Please complete the highlighted field." : invalid.validity.typeMismatch ? "Enter a valid email address." : "Check the highlighted value (1 to 4 guests)."));
+      invalid.setAttribute("aria-invalid", "true");
+      invalid.focus();
+      return;
+    }
+    setValidationError("");
     setSubmitStatus("sending");
 
     const payload = new FormData();
@@ -443,6 +454,7 @@ export default function App() {
         form={form}
         language={language}
         submitStatus={submitStatus}
+        validationError={validationError}
         onChange={updateField}
         onSubmit={handleSubmit}
         onCloseModal={handleCloseModal}
@@ -644,6 +656,7 @@ type ReservationProps = {
   form: FormState;
   language: Locale;
   submitStatus: SubmitStatus;
+  validationError: string;
   onChange: (field: keyof FormState, value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCloseModal: () => void;
@@ -651,10 +664,12 @@ type ReservationProps = {
 
 function SuccessModal({ language, onClose }: { language: Locale; onClose: () => void }) {
   const t = copy[language].reservation;
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const dialog = dialogRef.current; dialog?.showModal(); return () => { dialog?.close(); }; }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-md animate-in fade-in zoom-in-95 bg-white p-8 text-center shadow-2xl">
+    <dialog ref={dialogRef} onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="reservationSuccessTitle" className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-black/50">
+      <div className="w-full max-w-md bg-white p-8 text-center">
         <div className="mb-6 flex justify-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#1b6b59]">
             <svg className="h-8 w-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -662,7 +677,7 @@ function SuccessModal({ language, onClose }: { language: Locale; onClose: () => 
             </svg>
           </div>
         </div>
-        <h3 className="mb-3 font-serif text-2xl text-[#13271f]">{t.modalTitle || "Demande envoyée!"}</h3>
+        <h3 id="reservationSuccessTitle" className="mb-3 font-serif text-2xl text-[#13271f]">{t.modalTitle || "Demande envoyée!"}</h3>
         <p className="mb-6 text-[#3a4b43]">{t.success}</p>
         <button
           onClick={onClose}
@@ -671,11 +686,11 @@ function SuccessModal({ language, onClose }: { language: Locale; onClose: () => 
           {t.modalClose || "Fermer"}
         </button>
       </div>
-    </div>
+    </dialog>
   );
 }
 
-function PhotosAndReservation({ form, language, submitStatus, onChange, onSubmit, onCloseModal, modalOpen }: ReservationProps & { modalOpen: boolean }) {
+function PhotosAndReservation({ form, language, submitStatus, validationError, onChange, onSubmit, onCloseModal, modalOpen }: ReservationProps & { modalOpen: boolean }) {
   const t = copy[language];
 
   return (
@@ -721,7 +736,7 @@ function PhotosAndReservation({ form, language, submitStatus, onChange, onSubmit
           <h2 className="font-serif text-5xl leading-[1.04] tracking-[-0.04em] text-[#13271f] sm:text-6xl">
             {t.reservation.title}
           </h2>
-          <p className="mt-7 text-lg leading-8 text-[#3a4b43]">{t.reservation.text}</p>
+          <p className="mt-7 text-lg leading-8 text-[#3a4b43]">{"text" in t.reservation ? t.reservation.text : ""}</p>
           <div className="mt-10 space-y-4 text-lg leading-8 text-[#3a4b43]">
             <p>{address}</p>
             <p>Tel: {contactPhone}</p>
@@ -737,7 +752,7 @@ function PhotosAndReservation({ form, language, submitStatus, onChange, onSubmit
           </a>
         </div>
 
-        <form onSubmit={onSubmit} className="bg-[#fff8e8] p-6 text-[#13271f] shadow-2xl shadow-black/10 sm:p-8 lg:p-10">
+        <form noValidate onSubmit={onSubmit} onInput={event => (event.target as HTMLElement).removeAttribute("aria-invalid")} className="bg-[#fff8e8] p-6 text-[#13271f] shadow-2xl shadow-black/10 sm:p-8 lg:p-10">
           <div className="grid gap-5 sm:grid-cols-2">
             <Field label={t.form.name} value={form.name} onChange={(value) => onChange("name", value)} required />
             <Field
@@ -780,9 +795,9 @@ function PhotosAndReservation({ form, language, submitStatus, onChange, onSubmit
           >
             {submitStatus === "sending" ? t.reservation.sending : t.reservation.submit}
           </button>
-          <p className="mt-4 text-xs leading-5 text-[#3a4b43]">{t.reservation.note}</p>
+          <p className="mt-4 text-xs leading-5 text-[#3a4b43]">{"note" in t.reservation ? t.reservation.note : ""}</p>
           <div aria-live="polite">
-            {submitStatus === "error" && <p className="mt-5 text-sm leading-6 text-[#8a341f]">{t.reservation.error}</p>}
+            {(validationError || submitStatus === "error") && <div className="mt-5 flex gap-3 rounded-xl border border-[#e2b6a8] bg-[#fff1e9] p-4 text-sm leading-6 text-[#7e3324]" role="alert"><span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-current font-bold">!</span><div><strong className="block">{language === "fr" ? "Vérifiez votre demande" : "Check your request"}</strong>{validationError || t.reservation.error}</div></div>}
           </div>
         </form>
         {modalOpen && <SuccessModal language={language} onClose={onCloseModal} />}
@@ -918,7 +933,7 @@ function Field({ label, value, onChange, type = "text", min, max, required }: Fi
     <label>
       <span className="text-xs font-bold uppercase tracking-[0.2em] text-[#1b6b59]">{label}</span>
       <input
-        className="mt-3 w-full border border-[#13271f]/20 bg-transparent px-4 py-3 outline-none transition focus:border-[#1b6b59]"
+        className="mt-3 w-full border border-[#13271f]/20 bg-transparent px-4 py-3 outline-none transition focus:border-[#1b6b59] aria-invalid:border-[#9f3c26]"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         type={type}
